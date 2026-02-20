@@ -26,7 +26,7 @@ Clean. Fast. Zero AI. Zero tracking.
 
 Install using the official install script:
 
-    curl -fsSL https://raw.githubusercontent.com/RHroot/sp/main/install.sh | bash
+    curl -fsSL https://raw.githubusercontent.com/RHroot/sp/master/install.sh | bash
 
 This will:
 
