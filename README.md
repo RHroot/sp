@@ -6,7 +6,6 @@
 
     sp tom hardy
     sp capital of japan
-    sp how many wars between india and pakistan
 
 Clean. Fast. Zero AI. Zero tracking.
 
@@ -134,20 +133,6 @@ Image rendering works only in Kitty via `kitty +kitten icat`.
 No scraping.  
 No headless browser.  
 Pure API usage.
-
----
-
-## 🔍 Example
-
-    sp how many wars between india and pakistan
-
-Output:
-
-    ============================================================
-    India–Pakistan wars and conflicts
-    ============================================================
-    Since the partition of British India in 1947...
-    ============================================================
 
 ---
 
