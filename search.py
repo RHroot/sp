@@ -1,3 +1,4 @@
+import concurrent.futures
 import os
 import re
 import sys
@@ -9,22 +10,21 @@ import requests
 # Configuration
 # ----------------------------
 
-HEADERS = {"User-Agent": "wiki-cli/1.0"}
-WIKI_SEARCH = "https://en.wikipedia.org/w/api.php"
+HEADERS = {"User-Agent": "sp-cli/8.0"}
+
+DDG_API = "https://api.duckduckgo.com/"
 WIKI_SUMMARY = "https://en.wikipedia.org/api/rest_v1/page/summary/{}"
-WIKI_MEDIA = "https://en.wikipedia.org/api/rest_v1/page/media-list/{}"
 
 session = requests.Session()
 session.headers.update(HEADERS)
 
 
 # ----------------------------
-# Terminal Detection (Correct)
+# Terminal Detection
 # ----------------------------
 
 
 def is_kitty():
-    # This exists ONLY when actually running inside kitty
     return "KITTY_WINDOW_ID" in os.environ
 
 
@@ -39,64 +39,69 @@ def extract_number(text):
 
 def rewrite_query(query):
     q = query.lower()
-
-    # Special logic for counting wars
     if "how many" in q and "war" in q:
         return "india pakistan wars conflicts"
-
     return query
 
 
 # ----------------------------
-# Wikipedia API Functions
+# DuckDuckGo Text
 # ----------------------------
 
 
-def search_wikipedia(query):
-    params = {"action": "query", "list": "search", "srsearch": query, "format": "json"}
+def fetch_text(query):
+    params = {
+        "q": query,
+        "format": "json",
+        "no_redirect": 1,
+        "no_html": 1,
+        "skip_disambig": 1,
+    }
 
     try:
-        r = session.get(WIKI_SEARCH, params=params, timeout=5)
+        r = session.get(DDG_API, params=params, timeout=5)
         if not r.ok:
-            return []
-        return r.json().get("query", {}).get("search", [])[:5]
+            return None, None
+
+        data = r.json()
+
+        if data.get("AbstractText"):
+            return data.get("Heading", query), data["AbstractText"]
+
+        for topic in data.get("RelatedTopics", []):
+            if "Text" in topic:
+                title = topic.get("FirstURL", "").split("/")[-1].replace("_", " ")
+                return title, topic["Text"]
+
     except:
-        return []
+        pass
+
+    return None, None
 
 
-def fetch_summary(title):
+# ----------------------------
+# Wikipedia Image
+# ----------------------------
+
+
+def fetch_wikipedia_image(title):
     try:
         r = session.get(WIKI_SUMMARY.format(quote(title)), timeout=5)
         if not r.ok:
             return None
-        return r.json()
-    except:
-        return None
-
-
-def fetch_image(title, summary_data):
-    # 1️⃣ Try summary thumbnail first (fastest path)
-    if "thumbnail" in summary_data:
-        return summary_data["thumbnail"]["source"]
-
-    # 2️⃣ Fallback to media API
-    try:
-        r = session.get(WIKI_MEDIA.format(quote(title)), timeout=5)
-        if not r.ok:
-            return None
 
         data = r.json()
-        for item in data.get("items", []):
-            if "srcset" in item:
-                return item["srcset"][0]["src"]
+        if "thumbnail" in data:
+            return data["thumbnail"]["source"]
+
     except:
-        return None
+        pass
 
     return None
 
 
 # ----------------------------
-# Main Logic
+# Main
 # ----------------------------
 
 
@@ -108,71 +113,48 @@ def main():
     original_query = " ".join(sys.argv[1:])
     query = rewrite_query(original_query)
 
-    results = search_wikipedia(query)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        text_future = executor.submit(fetch_text, query)
+        title, text = text_future.result()
 
-    best_summary = None
-    best_score = -1
+        if not text:
+            print("No useful result found.")
+            return
 
-    for item in results:
-        title = item["title"]
-        summary = fetch_summary(title)
+        image_future = executor.submit(fetch_wikipedia_image, title)
 
-        if not summary or "extract" not in summary:
-            continue
+    image_url = image_future.result()
 
-        text = summary["extract"]
-        title_lower = title.lower()
-        score = 0
-
-        # Prefer aggregation pages for "how many" war queries
-        if "how many" in original_query.lower():
-            if "wars and conflicts" in title_lower:
-                score += 10
-            elif "wars" in title_lower and "war of" not in title_lower:
-                score += 6
-            if extract_number(text):
-                score += 3
-
-        # General light relevance
-        if "war" in title_lower:
-            score += 1
-
-        if score > best_score:
-            best_score = score
-            best_summary = summary
-
-    if not best_summary:
-        print("No useful result found.")
-        return
-
-    title = best_summary["title"]
-    text = best_summary["extract"]
+    # ----------------------------
+    # Print Text
+    # ----------------------------
 
     print("\n" + "=" * 60)
     print(title)
     print("=" * 60)
     print(text)
-    print("=" * 60 + "\n")
+    print("=" * 60)
 
     # ----------------------------
-    # Image Rendering (Kitty Only)
+    # Inline Image Rendering
     # ----------------------------
 
-    if not is_kitty():
-        return  # Prevents timeout in Alacritty or other terminals
-
-    image_url = fetch_image(title, best_summary)
-    if not image_url:
+    if not is_kitty() or not image_url:
         return
 
     try:
         img_data = session.get(image_url, timeout=5).content
-        img_path = "/tmp/wiki_thumb.jpg"
+        img_path = "/tmp/sp_thumb.jpg"
 
         with open(img_path, "wb") as f:
             f.write(img_data)
 
-        os.system(f"kitty +kitten icat {img_path}")
+        # Print newline so image appears BELOW text
+        print()
+
+        # Inline rendering (no overlay, no absolute placement)
+        os.system(f"kitty +kitten icat --transfer-mode stream {img_path}")
+
     except:
         pass
 
